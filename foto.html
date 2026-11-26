@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="author" content="CUDO">
+<meta name="generator" content="CUDO">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Reducir imagen · CUDO</title>
+<!-- Creado por CUDO -->
+<style>
+  :root {
+    --fondo: #eef1f6;
+    --tinta: #14213d;
+    --suave: #5b6784;
+    --linea: #cfd6e4;
+    --acento: #2742ff;
+    --acento-tinta: #ffffff;
+    --error: #b3261e;
+    --ok: #0f6b4f;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--fondo);
+    color: var(--tinta);
+    font: 16px/1.5 "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 28px 16px 20px;
+  }
+  main { width: 100%; max-width: 620px; }
+  h1 { font-size: 1.7rem; line-height: 1.2; margin: 0 0 6px; letter-spacing: -0.01em; text-align: center; }
+  .sub { margin: 0 0 22px; color: var(--suave); }
+  #zona {
+    display: block;
+    border: 2px dashed var(--linea);
+    border-radius: 14px;
+    background: #fff;
+    padding: 34px 18px;
+    text-align: center;
+    cursor: pointer;
+  }
+  #zona:hover, #zona.arrastrando { border-color: var(--acento); }
+  #zona:focus-within { outline: 3px solid var(--acento); outline-offset: 2px; }
+  #zona strong { display: block; font-size: 1.05rem; }
+  #zona span { color: var(--suave); font-size: .9rem; }
+  #archivo { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  .opciones { margin: 16px 0 0; display: flex; gap: 10px; align-items: center; color: var(--suave); font-size: .95rem; }
+  .opciones input { width: 18px; height: 18px; accent-color: var(--acento); }
+  #estado { margin: 16px 0 0; min-height: 1.5em; font-weight: 600; }
+  #estado.error { color: var(--error); }
+  #estado.ok { color: var(--ok); }
+  #resultado[hidden] { display: none; }
+  .par { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
+  figure { margin: 0; background: #fff; border: 1px solid var(--linea); border-radius: 12px; padding: 10px; }
+  figure canvas {
+    display: block; width: 100%; height: 170px; object-fit: contain;
+    background: repeating-conic-gradient(#e6eaf2 0% 25%, #fff 0% 50%) 50% / 16px 16px;
+    border-radius: 6px;
+  }
+  figcaption { margin-top: 8px; font-size: .88rem; color: var(--suave); }
+  figcaption b { color: var(--tinta); }
+  #descargar {
+    margin-top: 16px; width: 100%;
+    border: 0; border-radius: 12px;
+    background: var(--acento); color: var(--acento-tinta);
+    font: inherit; font-weight: 700; padding: 14px 18px; cursor: pointer;
+  }
+  #descargar:focus-visible { outline: 3px solid var(--tinta); outline-offset: 2px; }
+  #descargar:hover { filter: brightness(1.08); }
+  footer { margin-top: auto; padding-top: 28px; color: var(--suave); font-size: .85rem; }
+  footer b { color: var(--tinta); letter-spacing: .04em; }
+  @media (max-width: 480px) { .par { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Reducir imagen</h1>
+  <p class="sub">Sube una imagen y la comprimimos hasta que entre en el máximo de 150.000 caracteres en base64 (≈ 112 KB). Todo ocurre en tu navegador: nada se envía a ningún servidor.</p>
+
+  <label id="zona" for="archivo">
+    <strong>Elegir imagen o arrastrarla aquí</strong>
+    <span>JPG, PNG o WebP · hasta 60 MB</span>
+    <input id="archivo" type="file" accept="image/jpeg,image/png,image/webp">
+  </label>
+
+  <label class="opciones">
+    <input id="firma" type="checkbox">
+    Agregar la firma «CUDO» en la esquina de la imagen
+  </label>
+
+  <p id="estado" role="status" aria-live="polite"></p>
+
+  <section id="resultado" hidden>
+    <div class="par">
+      <figure>
+        <canvas id="imgAntes" role="img" aria-label="Imagen original"></canvas>
+        <figcaption>Original · <b id="infoAntes"></b></figcaption>
+      </figure>
+      <figure>
+        <canvas id="imgDespues" role="img" aria-label="Imagen reducida"></canvas>
+        <figcaption>Reducida · <b id="infoDespues"></b></figcaption>
+      </figure>
+    </div>
+    <button id="descargar" type="button">Descargar imagen reducida</button>
+  </section>
+</main>
+
+<footer>Creado por <b>CUDO</b></footer>
+
+<script>
+(function () {
+  'use strict';
+
+  var MAX_BASE64 = 150000;            // largo máximo del base64
+  var MAX_ARCHIVO = 60 * 1024 * 1024; // 60 MB de entrada
+  var MAX_PIXELES = 200000000;        // 200 megapíxeles (cubre cámaras de 48 y 108 MP)
+  var PIXELES_TRABAJO = 4000000;      // se trabaja con ~4 MP: sobra para 112 KB y evita fallos de memoria en iPhone
+
+  var $ = function (id) { return document.getElementById(id); };
+  var entrada = $('archivo'), zona = $('zona'), estado = $('estado');
+  var resultado = $('resultado'), firma = $('firma');
+  var imgAntes = $('imgAntes'), imgDespues = $('imgDespues');
+  var infoAntes = $('infoAntes'), infoDespues = $('infoDespues');
+  var botonDescarga = $('descargar');
+
+  var urlAntes = null, urlDespues = null;
+  var blobFinal = null, nombreBase = 'imagen';
+  var archivoActual = null, trabajando = false;
+
+  function msg(texto, tipo) {
+    estado.textContent = texto;
+    estado.className = tipo || '';
+  }
+
+  function formato(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / 1048576).toFixed(2) + ' MB';
+  }
+
+  // Largo del base64 que tendría un blob de ese tamaño
+  function largoBase64(bytes) { return 4 * Math.ceil(bytes / 3); }
+
+  // Revisa los primeros bytes: no confiamos en la extensión ni en file.type
+  function tipoReal(bytes) {
+    if (bytes.length > 3 && bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF) return 'image/jpeg';
+    if (bytes.length > 7 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47) return 'image/png';
+    if (bytes.length > 11 &&
+        bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+        bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return 'image/webp';
+    if (bytes.length > 11 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70 &&
+        ((bytes[8] === 0x68 && bytes[9] === 0x65) || (bytes[8] === 0x6D && bytes[9] === 0x69 && bytes[10] === 0x66))) return 'heic';
+    return null;
+  }
+
+  function cargarElemento(url) {
+    return new Promise(function (ok, fallo) {
+      var i = new Image();
+      i.onload = function () { ok(i); };
+      i.onerror = function () { fallo(new Error('No se pudo leer la imagen.')); };
+      i.src = url;
+    });
+  }
+
+  // Lee la imagen sin pasar por enlaces blob: primero decodifica el archivo
+  // directamente; si el navegador no lo permite, usa un data URI temporal.
+  async function leerImagen(archivo, tipo) {
+    if (window.createImageBitmap) {
+      try {
+        var bmp = await createImageBitmap(new Blob([archivo], { type: tipo }));
+        return { fuente: bmp, ancho: bmp.width, alto: bmp.height };
+      } catch (e) { /* se prueba el otro método */ }
+    }
+    var dataUrl = await new Promise(function (ok, fallo) {
+      var fr = new FileReader();
+      fr.onload = function () { ok(fr.result); };
+      fr.onerror = function () { fallo(new Error('No se pudo leer el archivo.')); };
+      fr.readAsDataURL(new Blob([archivo], { type: tipo }));
+    });
+    var img = await cargarElemento(dataUrl);
+    return { fuente: img, ancho: img.naturalWidth, alto: img.naturalHeight };
+  }
+
+  // Las vistas previas se dibujan en canvas (sin cargar imágenes por URL)
+  function pintar(canvas, fuente, ancho, alto) {
+    var k = Math.min(1, 480 / Math.max(ancho, alto));
+    canvas.width = Math.max(1, Math.round(ancho * k));
+    canvas.height = Math.max(1, Math.round(alto * k));
+    canvas.getContext('2d').drawImage(fuente, 0, 0, canvas.width, canvas.height);
+  }
+
+  async function pintarBlob(canvas, blob) {
+    try {
+      var lec = await leerImagen(blob, 'image/jpeg');
+      pintar(canvas, lec.fuente, lec.ancho, lec.alto);
+    } catch (e) { /* la vista previa es opcional */ }
+  }
+
+  function aBlob(canvas, calidad) {
+    return new Promise(function (ok, fallo) {
+      canvas.toBlob(function (b) {
+        b ? ok(b) : fallo(new Error('El navegador no pudo generar la imagen.'));
+      }, 'image/jpeg', calidad);
+    });
+  }
+
+  function dibujarFirma(ctx, ancho, alto) {
+    var tam = Math.max(12, Math.round(Math.min(ancho, alto) * 0.045));
+    ctx.save();
+    ctx.font = '700 ' + tam + 'px "Segoe UI", Arial, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'bottom';
+    ctx.shadowColor = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = Math.max(2, tam / 4);
+    ctx.fillStyle = 'rgba(255,255,255,0.88)';
+    ctx.fillText('CUDO', ancho - tam * 0.6, alto - tam * 0.5);
+    ctx.restore();
+  }
+
+  async function reducir(fuente, anchoOrig, altoOrig, conFirma) {
+    var canvas = document.createElement('canvas');
+    var ctx = canvas.getContext('2d');
+    var escala = Math.min(1, Math.sqrt(PIXELES_TRABAJO / (anchoOrig * altoOrig)));
+    var calidad = 0.85, blob = null;
+
+    for (var n = 0; n < 25; n++) {
+      canvas.width = Math.max(1, Math.round(anchoOrig * escala));
+      canvas.height = Math.max(1, Math.round(altoOrig * escala));
+      ctx.fillStyle = '#ffffff'; // JPEG no admite transparencia
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(fuente, 0, 0, canvas.width, canvas.height);
+      if (conFirma) dibujarFirma(ctx, canvas.width, canvas.height);
+
+      blob = await aBlob(canvas, calidad);
+      if (largoBase64(blob.size) <= MAX_BASE64) {
+        return { blob: blob, ancho: canvas.width, alto: canvas.height, calidad: calidad };
+      }
+      if (calidad > 0.5) calidad = Math.round((calidad - 0.1) * 100) / 100;
+      else escala *= 0.85;
+    }
+    throw new Error('No se logró reducir la imagen al tamaño máximo.');
+  }
+
+  async function procesar(archivo) {
+    if (trabajando || !archivo) return;
+    trabajando = true;
+    archivoActual = archivo;
+    resultado.hidden = true;
+    msg('Procesando…');
+
+    try {
+      if (archivo.size > MAX_ARCHIVO) throw new Error('El archivo supera los 60 MB.');
+
+      var cabecera = new Uint8Array(await archivo.slice(0, 16).arrayBuffer());
+      var tipo = tipoReal(cabecera);
+      if (tipo === 'heic') {
+        throw new Error('Es una foto HEIC de iPhone. Elígela desde la galería de fotos (se convierte sola a JPG) o cambia Ajustes > Cámara > Formatos > «Más compatible».');
+      }
+      if (!tipo) throw new Error('Formato no permitido. Usa JPG, PNG o WebP.');
+
+      var lectura;
+      try {
+        lectura = await leerImagen(archivo, tipo);
+      } catch (e) {
+        throw new Error('No se pudo leer la imagen. Prueba con otra foto o vuelve a elegirla desde la galería.');
+      }
+      if (lectura.ancho * lectura.alto > MAX_PIXELES) {
+        throw new Error('La imagen tiene demasiados píxeles (máximo 200 megapíxeles).');
+      }
+
+      var r = await reducir(lectura.fuente, lectura.ancho, lectura.alto, firma.checked);
+      blobFinal = r.blob;
+      nombreBase = (archivo.name || 'imagen').replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 60) || 'imagen';
+
+      pintar(imgAntes, lectura.fuente, lectura.ancho, lectura.alto);
+      await pintarBlob(imgDespues, r.blob);
+      infoAntes.textContent = lectura.ancho + '×' + lectura.alto + ' px · ' + formato(archivo.size);
+      infoDespues.textContent = r.ancho + '×' + r.alto + ' px · ' + formato(r.blob.size);
+      resultado.hidden = false;
+      msg('Listo: base64 de ' + largoBase64(r.blob.size).toLocaleString('es') + ' caracteres (máximo ' + MAX_BASE64.toLocaleString('es') + ').', 'ok');
+    } catch (e) {
+      msg(e.message || 'Ocurrió un error al procesar la imagen.', 'error');
+    } finally {
+      trabajando = false;
+    }
+  }
+
+  entrada.addEventListener('change', function () {
+    procesar(entrada.files && entrada.files[0]);
+  });
+
+  firma.addEventListener('change', function () {
+    if (archivoActual) procesar(archivoActual);
+  });
+
+  ['dragenter', 'dragover'].forEach(function (ev) {
+    zona.addEventListener(ev, function (e) { e.preventDefault(); zona.classList.add('arrastrando'); });
+  });
+  ['dragleave', 'drop'].forEach(function (ev) {
+    zona.addEventListener(ev, function (e) { e.preventDefault(); zona.classList.remove('arrastrando'); });
+  });
+  zona.addEventListener('drop', function (e) {
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    procesar(f);
+  });
+
+  botonDescarga.addEventListener('click', function () {
+    if (!blobFinal) return;
+    var a = document.createElement('a');
+    var url = URL.createObjectURL(blobFinal);
+    a.href = url;
+    var d = new Date();
+    var dos = function (n) { return String(n).padStart(2, '0'); };
+    a.download = 'CUDO_' + d.getFullYear() + '-' + dos(d.getMonth() + 1) + '-' + dos(d.getDate()) +
+      '_' + dos(d.getHours()) + '-' + dos(d.getMinutes()) + '-' + dos(d.getSeconds()) + '.jpg';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  });
+})();
+</script>
+</body>
+</html>
